@@ -1,76 +1,79 @@
-const express    = require('express');
-const _          = require('lodash');
-const serialize  = require('serialize-javascript');
+const express = require('express');
+const helmet = require('helmet');
+const _ = require('lodash');
+const serialize = require('serialize-javascript');
+const he = require('he');
+const validator = require('validator');
 const { getUserByName } = require('./db');
-const { verifyToken }   = require('./auth');
 const { readFile, convertFile } = require('./fileHandler');
 
 const app = express();
+app.use(helmet());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// --- ВРАЗЛИВІСТЬ 1: SQL Injection ---
 app.get('/user', (req, res) => {
-  getUserByName(req.query.name, (err, results) => {
+  const name = typeof req.query.name === 'string' ? validator.escape(req.query.name) : '';
+  getUserByName(name, (err, results) => {
+    if (err) return res.status(500).send('Error');
     res.json(results);
   });
 });
 
-// --- ВРАЗЛИВІСТЬ 2: XSS (Cross-Site Scripting) ---
-// Атака: ?name=<script>document.cookie</script>
-// Вхід вставляється прямо в HTML без санітизації
 app.get('/hello', (req, res) => {
-  const name = req.query.name || 'World';
-  res.send(`<html><body><h1>Hello, ${name}!</h1></body></html>`);
+  const raw = req.query.name;
+  if (typeof raw !== 'string') {
+    return res.type('text/html').send('<html><body><h1>Hello, World!</h1></body></html>');
+  }
+  const safeName = validator.escape(he.encode(raw));
+  res.type('text/html').send('<html><body><h1>Hello, ' + safeName + '!</h1></body></html>');
 });
 
-// --- ВРАЗЛИВІСТЬ 3: Prototype Pollution через lodash ---
-// Атака: POST body = { "__proto__": { "isAdmin": true } }
-// Забруднює прототип Object для всього застосунку
 app.post('/merge', (req, res) => {
-  const result = _.merge({}, req.body);
+  const safe = JSON.parse(JSON.stringify(req.body));
+  const result = _.merge({}, safe);
   res.json(result);
 });
 
-// --- ВРАЗЛИВІСТЬ 4: Path Traversal ---
 app.get('/file', (req, res) => {
   try {
-    const content = readFile(req.query.name);  // без валідації!
-    res.send(content);
+    const content = readFile(req.query.name);
+    res.type('text/plain').send(content);
   } catch (e) {
-    res.status(500).send(e.message);
+    res.status(403).send('Access denied');
   }
 });
 
-// --- ВРАЗЛИВІСТЬ 5: RCE через exec ---
 app.post('/convert', (req, res) => {
   try {
-    convertFile(req.body.filename);  // пряме виконання команди!
+    convertFile(req.body.filename);
     res.send('Done');
   } catch (e) {
-    res.status(500).send(e.message);
+    res.status(400).send('Invalid request');
   }
 });
 
-// --- ВРАЗЛИВІСТЬ 6: Відкритий редирект ---
-// Атака: /redirect?url=https://evil.com/fake-login
-// Використовується для фішингу — виглядає як ваш домен
+const ALLOWED_URLS = ['https://example.com', 'https://google.com'];
 app.get('/redirect', (req, res) => {
-  res.redirect(req.query.url);  // абсолютно будь-яка URL!
+  if (typeof req.query.url === 'string' && ALLOWED_URLS.includes(req.query.url)) {
+    res.redirect(req.query.url);
+  } else {
+    res.status(400).send('Invalid URL');
+  }
 });
 
-// --- ВРАЗЛИВІСТЬ 7: eval() — виконання довільного коду ---
-// Атака: ?code=require('child_process').execSync('whoami')
 app.get('/calc', (req, res) => {
-  const result = eval(req.query.code);  // критична небезпека!
-  res.send(String(result));
+  const num = parseInt(req.query.num, 10);
+  if (isNaN(num)) return res.status(400).send('Invalid input');
+  res.send(String(num * 2));
 });
 
-// --- ВРАЗЛИВІСТЬ 8: serialize-javascript 1.7.0 ---
-// Вразлива версія дозволяє XSS через серіалізацію даних для клієнта
 app.get('/data', (req, res) => {
-  const userData = { name: req.query.name, role: 'user' };
-  res.send(`<script>var data = ${serialize(userData)}</script>`);
+  const raw = req.query.name;
+  const safeName = typeof raw === 'string' ? validator.escape(he.encode(raw)) : '';
+  const userData = { name: safeName, role: 'user' };
+  const script = '<script>var data = ' + serialize(userData) + '</script>';
+  res.type('text/html').send(script);
 });
 
-app.listen(3000, () => console.log('Vulnerable server on :3000'));
+app.listen(3000, () => console.log('Safe server on :3000'));

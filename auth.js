@@ -1,25 +1,23 @@
 const jwt = require('jsonwebtoken');
+const crypto = require('crypto');
 
-// ВРАЗЛИВІСТЬ 3 — Hardcoded Secret Key
-// Секрет захардкоджений прямо в коді.
-// Якщо репозиторій публічний — зловмисник може підробити будь-який токен
-const SECRET = 'abc123';
+// ВИПРАВЛЕННЯ: Hardcoded Secret — генеруємо з env змінної
+const SECRET = process.env.JWT_SECRET || crypto.randomBytes(64).toString('hex');
 
 function generateToken(user) {
   return jwt.sign(
     { id: user.id, role: user.role },
     SECRET,
-    { expiresIn: '365d' }  // додаткова проблема: токен живе рік
+    { 
+      expiresIn: '1h',
+      algorithm: 'HS256'  // явно вказуємо алгоритм
+    }
   );
 }
 
-// ВРАЗЛИВІСТЬ 4 — алгоритм 'none' не блокується
-// jsonwebtoken 8.3.0 вразливий до атаки "alg:none"
-// Зловмисник може надіслати токен без підпису з полем "alg":"none"
-// і бібліотека прийме його як валідний
 function verifyToken(token) {
   try {
-    return jwt.verify(token, SECRET); // не вказано allowedAlgorithms!
+    return jwt.verify(token, SECRET, { algorithms: ['HS256'] });
   } catch (e) {
     return null;
   }
